@@ -5,6 +5,7 @@ project(telemetry_pipeline LANGUAGES CXX)
 add_executable(telemetry
     src/fake_sensor.cpp
     src/main.cpp
+    src/packet_codec.cpp
 )
 
 target_include_directories(telemetry PRIVATE include)
@@ -19,3 +20,25 @@ target_compile_options(telemetry PRIVATE
     -Wextra
     -Wpedantic
 )
+
+enable_testing()
+
+add_executable(packet_codec_test
+    src/packet_codec.cpp
+    tests/packet_codec_test.cpp
+)
+
+target_include_directories(packet_codec_test PRIVATE include)
+
+target_compile_features(packet_codec_test PRIVATE cxx_std_20)
+set_target_properties(packet_codec_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+target_compile_options(packet_codec_test PRIVATE
+    -Wall
+    -Wextra
+    -Wpedantic
+)
+
+add_test(NAME packet_codec_test COMMAND packet_codec_test)
