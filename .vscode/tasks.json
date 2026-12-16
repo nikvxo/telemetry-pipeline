@@ -1,0 +1,54 @@
+{
+    "tasks": [
+        {
+            "type": "process",
+            "label": "Configure telemetry project",
+            "command": "cmake",
+            "args": [
+                "-S",
+                "${workspaceFolder}",
+                "-B",
+                "${workspaceFolder}/build"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "type": "process",
+            "label": "Build telemetry project",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${workspaceFolder}/build"
+            ],
+            "dependsOn": "Configure telemetry project",
+            "dependsOrder": "sequence",
+            "problemMatcher": "$gcc",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        },
+        {
+            "type": "process",
+            "label": "Run telemetry",
+            "command": "${workspaceFolder}/build/telemetry",
+            "dependsOn": "Build telemetry project",
+            "dependsOrder": "sequence",
+            "problemMatcher": []
+        },
+        {
+            "type": "process",
+            "label": "Run packet codec tests",
+            "command": "ctest",
+            "args": [
+                "--test-dir",
+                "${workspaceFolder}/build",
+                "--output-on-failure"
+            ],
+            "dependsOn": "Build telemetry project",
+            "dependsOrder": "sequence",
+            "problemMatcher": []
+        }
+    ],
+    "version": "2.0.0"
+}
