@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.16)
 
 project(telemetry_pipeline LANGUAGES CXX)
 
+find_package(Threads REQUIRED)
+
 add_executable(telemetry
     src/fake_sensor.cpp
     src/main.cpp
@@ -20,6 +22,8 @@ target_compile_options(telemetry PRIVATE
     -Wextra
     -Wpedantic
 )
+
+target_link_libraries(telemetry PRIVATE Threads::Threads)
 
 enable_testing()
 
@@ -42,8 +46,6 @@ target_compile_options(packet_codec_test PRIVATE
 )
 
 add_test(NAME packet_codec_test COMMAND packet_codec_test)
-
-find_package(Threads REQUIRED)
 
 add_executable(bounded_queue_test
     tests/bounded_queue_test.cpp
