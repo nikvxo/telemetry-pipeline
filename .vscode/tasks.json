@@ -38,7 +38,7 @@
         },
         {
             "type": "process",
-            "label": "Run packet codec tests",
+            "label": "Run tests",
             "command": "ctest",
             "args": [
                 "--test-dir",
