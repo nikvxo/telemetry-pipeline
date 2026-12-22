@@ -2,6 +2,7 @@
 #include "device_state.h"
 #include "fake_sensor.h"
 #include "packet_codec.h"
+#include "tcp_telemetry.h"
 
 #include <array>
 #include <cstddef>
@@ -12,7 +13,6 @@
 #include <optional>
 #include <thread>
 #include <utility>
-#include <variant>
 
 int main() {
     constexpr std::size_t queue_capacity = 4;
@@ -40,20 +40,10 @@ int main() {
 
     std::thread worker([&] {
         try {
+            TcpTelemetryClient client{telemetry_tcp_port};
             while (const std::optional<Packet> packet = packets.pop()) {
-                const PacketDecodeResult result = decodeTelemetry(*packet);
-                const Telemetry* reading = std::get_if<Telemetry>(&result);
-                if (reading == nullptr) {
-                    ++state.packets_rejected;
-                    std::cerr << "Worker rejected a malformed telemetry packet\n";
-                    continue;
-                }
-
-                std::cout << "sequence=" << reading->sequence
-                          << " temperature=" << reading->temperature
-                          << " voltage=" << reading->voltage
-                          << " valid=" << std::boolalpha << reading->valid << '\n';
-                ++state.packets_processed;
+                client.sendPacket(packet->data(), packet->size());
+                ++state.packets_sent;
             }
         } catch (const std::exception&) {
             record_failure();
@@ -92,9 +82,8 @@ int main() {
     }
 
     std::cout << "produced=" << state.samples_produced
-              << " processed=" << state.packets_processed
-              << " rejected=" << state.packets_rejected
+              << " sent=" << state.packets_sent
               << " lifecycle=stopped\n";
 
-    return state.packets_rejected == 0 ? 0 : 1;
+    return 0;
 }

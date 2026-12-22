@@ -30,6 +30,14 @@
         },
         {
             "type": "process",
+            "label": "Run telemetry TCP server",
+            "command": "${workspaceFolder}/build/telemetry_server",
+            "dependsOn": "Build telemetry project",
+            "dependsOrder": "sequence",
+            "problemMatcher": []
+        },
+        {
+            "type": "process",
             "label": "Run telemetry",
             "command": "${workspaceFolder}/build/telemetry",
             "dependsOn": "Build telemetry project",
