@@ -30,6 +30,7 @@ add_executable(telemetry_server
     src/packet_codec.cpp
     src/tcp_server_main.cpp
     src/tcp_telemetry.cpp
+    src/telemetry_csv_store.cpp
 )
 
 target_include_directories(telemetry_server PRIVATE include)
@@ -110,3 +111,23 @@ target_compile_options(tcp_telemetry_test PRIVATE
 target_link_libraries(tcp_telemetry_test PRIVATE Threads::Threads)
 
 add_test(NAME tcp_telemetry_test COMMAND tcp_telemetry_test)
+
+add_executable(telemetry_csv_store_test
+    src/telemetry_csv_store.cpp
+    tests/telemetry_csv_store_test.cpp
+)
+
+target_include_directories(telemetry_csv_store_test PRIVATE include)
+
+target_compile_features(telemetry_csv_store_test PRIVATE cxx_std_20)
+set_target_properties(telemetry_csv_store_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+target_compile_options(telemetry_csv_store_test PRIVATE
+    -Wall
+    -Wextra
+    -Wpedantic
+)
+
+add_test(NAME telemetry_csv_store_test COMMAND telemetry_csv_store_test)

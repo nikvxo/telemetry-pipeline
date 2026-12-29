@@ -32,6 +32,9 @@
             "type": "process",
             "label": "Run telemetry TCP server",
             "command": "${workspaceFolder}/build/telemetry_server",
+            "args": [
+                "${workspaceFolder}/telemetry.csv"
+            ],
             "dependsOn": "Build telemetry project",
             "dependsOrder": "sequence",
             "problemMatcher": []
