@@ -2,6 +2,21 @@ cmake_minimum_required(VERSION 3.16)
 
 project(telemetry_pipeline LANGUAGES CXX)
 
+option(TELEMETRY_ENABLE_SANITIZERS
+    "Enable AddressSanitizer and UndefinedBehaviorSanitizer"
+    OFF
+)
+
+if(TELEMETRY_ENABLE_SANITIZERS)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=address,undefined)
+    else()
+        message(FATAL_ERROR
+            "TELEMETRY_ENABLE_SANITIZERS requires GCC or Clang")
+    endif()
+endif()
+
 find_package(Threads REQUIRED)
 
 add_executable(telemetry
