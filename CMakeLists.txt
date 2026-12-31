@@ -20,6 +20,7 @@ endif()
 find_package(Threads REQUIRED)
 
 add_executable(telemetry
+    src/control_protocol.cpp
     src/fake_sensor.cpp
     src/main.cpp
     src/packet_codec.cpp
@@ -42,6 +43,7 @@ target_compile_options(telemetry PRIVATE
 target_link_libraries(telemetry PRIVATE Threads::Threads)
 
 add_executable(telemetry_server
+    src/control_protocol.cpp
     src/packet_codec.cpp
     src/tcp_server_main.cpp
     src/tcp_telemetry.cpp
@@ -61,7 +63,47 @@ target_compile_options(telemetry_server PRIVATE
     -Wpedantic
 )
 
+add_executable(telemetry_control
+    src/control_protocol.cpp
+    src/packet_codec.cpp
+    src/telemetry_control_main.cpp
+    src/tcp_telemetry.cpp
+)
+
+target_include_directories(telemetry_control PRIVATE include)
+
+target_compile_features(telemetry_control PRIVATE cxx_std_20)
+set_target_properties(telemetry_control PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+target_compile_options(telemetry_control PRIVATE
+    -Wall
+    -Wextra
+    -Wpedantic
+)
+
 enable_testing()
+
+add_executable(control_protocol_test
+    src/control_protocol.cpp
+    tests/control_protocol_test.cpp
+)
+
+target_include_directories(control_protocol_test PRIVATE include)
+
+target_compile_features(control_protocol_test PRIVATE cxx_std_20)
+set_target_properties(control_protocol_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+target_compile_options(control_protocol_test PRIVATE
+    -Wall
+    -Wextra
+    -Wpedantic
+)
+
+add_test(NAME control_protocol_test COMMAND control_protocol_test)
 
 add_executable(packet_codec_test
     src/packet_codec.cpp
@@ -105,6 +147,7 @@ target_link_libraries(bounded_queue_test PRIVATE Threads::Threads)
 add_test(NAME bounded_queue_test COMMAND bounded_queue_test)
 
 add_executable(tcp_telemetry_test
+    src/control_protocol.cpp
     src/packet_codec.cpp
     src/tcp_telemetry.cpp
     tests/tcp_telemetry_test.cpp

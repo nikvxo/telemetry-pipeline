@@ -87,6 +87,7 @@ int main(int argc, char* argv[]) {
     const std::string csv_path = argc == 2 ? argv[1] : "telemetry.csv";
     std::uint64_t records_stored = 0;
     std::uint64_t invalid_readings = 0;
+    bool log_readings = true;
     bool server_completed = false;
     const auto started_at = std::chrono::steady_clock::now();
 
@@ -97,18 +98,31 @@ int main(int argc, char* argv[]) {
         std::cout << "Listening on 127.0.0.1:" << server.port()
                   << "; appending to " << csv_path
                   << "; send SIGINT or SIGTERM to stop\n";
-        server.serveUntilShutdown(shutdown_signals.fd(),
-                                  [&](const Telemetry& reading) {
-            store.append(reading);
-            ++records_stored;
-            if (!reading.valid) {
-                ++invalid_readings;
-            }
-            std::cout << "sequence=" << reading.sequence
-                      << " temperature=" << reading.temperature
-                      << " voltage=" << reading.voltage
-                      << " valid=" << std::boolalpha << reading.valid << '\n';
-        });
+        server.serveUntilShutdown(
+            shutdown_signals.fd(),
+            [&](const Telemetry& reading) {
+                store.append(reading);
+                ++records_stored;
+                if (!reading.valid) {
+                    ++invalid_readings;
+                }
+                if (log_readings) {
+                    std::cout << "sequence=" << reading.sequence
+                              << " temperature=" << reading.temperature
+                              << " voltage=" << reading.voltage
+                              << " valid=" << std::boolalpha << reading.valid
+                              << '\n';
+                }
+            },
+            [&](const ControlRequest& request) {
+                if (request.command == ControlCommand::set_logging) {
+                    log_readings = request.argument == 1;
+                    std::cout << "Client logging "
+                              << (log_readings ? "enabled" : "disabled") << '\n';
+                }
+                return ControlResponse{
+                    0, log_readings ? 1U : 0U, records_stored, invalid_readings};
+            });
         const int signal_number = shutdown_signals.consume();
         std::cout << "Shutdown requested by signal " << signal_number << '\n';
         server_completed = true;

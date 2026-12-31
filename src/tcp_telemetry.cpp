@@ -98,18 +98,19 @@ bool receivePacket(int fd,
 }
 
 enum class PolledReceiveResult {
-    packet,
+    complete,
     peer_closed,
     timed_out,
     shutdown
 };
 
-PolledReceiveResult receivePacket(
+PolledReceiveResult receiveBytes(
     int fd,
     int shutdown_fd,
-    std::array<std::uint8_t, telemetry_packet_size>& packet) {
+    std::uint8_t* bytes,
+    std::size_t size) {
     std::size_t received = 0;
-    while (received < packet.size()) {
+    while (received < size) {
         pollfd descriptors[2]{
             {.fd = fd, .events = POLLIN, .revents = 0},
             {.fd = shutdown_fd, .events = POLLIN, .revents = 0}
@@ -136,8 +137,7 @@ PolledReceiveResult receivePacket(
         }
 
         const ssize_t count =
-            ::recv(fd, packet.data() + received, packet.size() - received,
-                   MSG_DONTWAIT);
+            ::recv(fd, bytes + received, size - received, MSG_DONTWAIT);
         if (count == 0) {
             if (received == 0) {
                 return PolledReceiveResult::peer_closed;
@@ -152,7 +152,25 @@ PolledReceiveResult receivePacket(
         }
         received += static_cast<std::size_t>(count);
     }
-    return PolledReceiveResult::packet;
+    return PolledReceiveResult::complete;
+}
+
+void sendBytes(int fd, const std::uint8_t* bytes, std::size_t size) {
+    std::size_t sent = 0;
+    while (sent < size) {
+        const ssize_t count =
+            ::send(fd, bytes + sent, size - sent, MSG_NOSIGNAL);
+        if (count < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throwClientSocketError("send control response");
+        }
+        if (count == 0) {
+            throw std::runtime_error("socket closed while sending response");
+        }
+        sent += static_cast<std::size_t>(count);
+    }
 }
 
 }  // namespace
@@ -227,7 +245,8 @@ void TcpTelemetryServer::serveOneClient(
 
 void TcpTelemetryServer::serveUntilShutdown(
     int shutdown_fd,
-    const std::function<void(const Telemetry&)>& on_reading) {
+    const std::function<void(const Telemetry&)>& on_reading,
+    const std::function<ControlResponse(const ControlRequest&)>& on_command) {
     while (true) {
         pollfd descriptors[2]{
             {.fd = listener_fd_, .events = POLLIN, .revents = 0},
@@ -261,12 +280,14 @@ void TcpTelemetryServer::serveUntilShutdown(
         }
 
         UniqueFd client{accepted_fd};
+        setSocketTimeout(client.get(), SO_SNDTIMEO);
         bool client_finished = false;
         while (!client_finished) {
-            std::array<std::uint8_t, telemetry_packet_size> packet{};
+            std::array<std::uint8_t, telemetry_packet_size> frame{};
             PolledReceiveResult receive_result;
             try {
-                receive_result = receivePacket(client.get(), shutdown_fd, packet);
+                receive_result = receiveBytes(client.get(), shutdown_fd,
+                                              frame.data(), 2);
             } catch (const ClientConnectionError& error) {
                 std::cerr << "Closing telemetry client: " << error.what() << '\n';
                 break;
@@ -284,13 +305,63 @@ void TcpTelemetryServer::serveUntilShutdown(
                 continue;
             }
 
-            const PacketDecodeResult result = decodeTelemetry(packet);
-            const Telemetry* reading = std::get_if<Telemetry>(&result);
-            if (reading == nullptr) {
-                std::cerr << "Closing telemetry client: invalid packet\n";
+            std::size_t frame_size = 0;
+            if (frame[0] == 0x54 && frame[1] == 0x4c) {
+                frame_size = telemetry_packet_size;
+            } else if (frame[0] == 0x54 && frame[1] == 0x43) {
+                frame_size = control_request_size;
+            } else {
+                std::cerr << "Closing telemetry client: unknown frame type\n";
                 break;
             }
-            on_reading(*reading);
+
+            try {
+                receive_result = receiveBytes(client.get(), shutdown_fd,
+                                              frame.data() + 2, frame_size - 2);
+            } catch (const ClientConnectionError& error) {
+                std::cerr << "Closing telemetry client: " << error.what() << '\n';
+                break;
+            }
+            if (receive_result == PolledReceiveResult::shutdown) {
+                return;
+            }
+            if (receive_result == PolledReceiveResult::peer_closed ||
+                receive_result == PolledReceiveResult::timed_out) {
+                std::cerr << "Closing incomplete telemetry frame\n";
+                break;
+            }
+
+            if (frame_size == telemetry_packet_size) {
+                const PacketDecodeResult result = decodeTelemetry(
+                    std::span<const std::uint8_t>{frame.data(), frame_size});
+                const Telemetry* reading = std::get_if<Telemetry>(&result);
+                if (reading == nullptr) {
+                    std::cerr << "Closing telemetry client: invalid packet\n";
+                    break;
+                }
+                on_reading(*reading);
+                continue;
+            }
+
+            const ControlDecodeResult decoded_command = decodeControlRequest(
+                std::span<const std::uint8_t>{frame.data(), frame_size});
+            const ControlRequest* command =
+                std::get_if<ControlRequest>(&decoded_command);
+            if (command == nullptr) {
+                std::cerr << "Closing telemetry client: invalid command\n";
+                break;
+            }
+            const ControlResponse response = on_command
+                ? on_command(*command)
+                : ControlResponse{1, 0, 0, 0};
+            const auto response_bytes = encodeControlResponse(response);
+            try {
+                sendBytes(client.get(), response_bytes.data(),
+                          response_bytes.size());
+            } catch (const ClientConnectionError& error) {
+                std::cerr << "Closing telemetry client: " << error.what() << '\n';
+                break;
+            }
         }
     }
 }
@@ -301,6 +372,7 @@ TcpTelemetryClient::TcpTelemetryClient(std::uint16_t port) {
         throwSocketError("create client socket");
     }
     setSocketTimeout(socket.get(), SO_SNDTIMEO);
+    setSocketTimeout(socket.get(), SO_RCVTIMEO);
 
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -344,4 +416,35 @@ void TcpTelemetryClient::sendPacket(const std::uint8_t* packet,
         }
         sent += static_cast<std::size_t>(count);
     }
+}
+
+ControlResponse TcpTelemetryClient::sendCommand(ControlCommand command,
+                                                 std::uint32_t argument) {
+    const auto request = encodeControlRequest(command, argument);
+    sendBytes(socket_fd_, request.data(), request.size());
+
+    std::array<std::uint8_t, control_response_size> response_bytes{};
+    std::size_t received = 0;
+    while (received < response_bytes.size()) {
+        const ssize_t count =
+            ::recv(socket_fd_, response_bytes.data() + received,
+                   response_bytes.size() - received, 0);
+        if (count < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throwSocketError("receive control response");
+        }
+        if (count == 0) {
+            throw std::runtime_error(
+                "server disconnected before command response");
+        }
+        received += static_cast<std::size_t>(count);
+    }
+
+    ControlResponse response{};
+    if (!decodeControlResponse(response_bytes, response)) {
+        throw std::runtime_error("server returned an invalid control response");
+    }
+    return response;
 }

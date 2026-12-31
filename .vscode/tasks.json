@@ -49,6 +49,29 @@
         },
         {
             "type": "process",
+            "label": "Telemetry status",
+            "command": "${workspaceFolder}/build/telemetry_control",
+            "args": [
+                "status"
+            ],
+            "dependsOn": "Build telemetry project",
+            "dependsOrder": "sequence",
+            "problemMatcher": []
+        },
+        {
+            "type": "process",
+            "label": "Disable server reading logs",
+            "command": "${workspaceFolder}/build/telemetry_control",
+            "args": [
+                "logging",
+                "off"
+            ],
+            "dependsOn": "Build telemetry project",
+            "dependsOrder": "sequence",
+            "problemMatcher": []
+        },
+        {
+            "type": "process",
             "label": "Run tests",
             "command": "ctest",
             "args": [

@@ -14,6 +14,7 @@ FakeSensor
   -> producer/worker threads
   -> TCP client on 127.0.0.1:9000
   -> TCP server validates packet and appends CSV
+  -> TCP control commands query status or toggle console logging
 ```
 
 The sensor is simulated; this project does not yet access Raspberry Pi GPIO,
@@ -85,14 +86,29 @@ another client. Stop the server with Ctrl+C (SIGINT) or `kill -TERM <pid>`
 (SIGTERM). It prints a final summary with stored records, invalid sensor
 readings, and elapsed run time.
 
+While the server is running, use another terminal for control commands:
+
+```sh
+./build/telemetry_control status
+./build/telemetry_control logging off
+./build/telemetry_control logging on
+```
+
+`status` reports the logging state and current storage counters. Logging
+commands only change whether validated readings are printed; CSV persistence
+continues. The control protocol is versioned and validates command arguments.
+It is unauthenticated and safe only for the current loopback-only demo.
+
 In VS Code, **Ctrl+Shift+B** builds the project. The `Run telemetry TCP server`,
-`Run telemetry`, and `Run tests` tasks are available through **Tasks: Run Task**.
+`Run telemetry`, `Telemetry status`, `Disable server reading logs`, and
+`Run tests` tasks are available through **Tasks: Run Task**.
 
 ## Tests and CI
 
-CTest runs focused tests for packet encoding/decoding, queue synchronization,
-TCP framing, and CSV append behavior. GitHub Actions builds and runs the tests
-both normally and with AddressSanitizer/UndefinedBehaviorSanitizer enabled.
+CTest runs focused tests for telemetry packet encoding/decoding, control
+protocol validation, queue synchronization, TCP framing/commands, and CSV
+append behavior. GitHub Actions builds and runs the tests both normally and
+with AddressSanitizer/UndefinedBehaviorSanitizer enabled.
 
 ## Protocol summary
 
@@ -111,6 +127,11 @@ Each packet is exactly 22 bytes:
 TCP is a byte stream, so the receiver accumulates exactly 22 bytes per frame;
 individual `send()` and `recv()` calls are not assumed to correspond.
 
+Control requests use an 8-byte frame: `TC` magic, version, command byte, and a
+32-bit little-endian argument. Status is command `1` with argument `0`; logging
+is command `2` with argument `0` (off) or `1` (on). Responses are fixed-size
+28-byte `TR` frames containing status, result, stored count, and invalid count.
+
 ## Current limitations and next steps
 
 - The server handles one client at a time; a slow client occupies that server
@@ -118,9 +139,10 @@ individual `send()` and `recv()` calls are not assumed to correspond.
 - Service packaging, authentication, encryption, and remote binding are not
   implemented.
 - CSV is simple append-only storage, not a database or a multi-writer format.
-- There is no command protocol, authentication, encryption, or remote binding.
+- The command protocol has no authentication or encryption and is only bound
+  to loopback.
 - Hardware input is simulated.
 
-Good next improvements are a documented command path and stronger operational
-testing. Raspberry Pi sensor integration should be a separate adapter so the
-network, queue, packet, and storage layers remain independent of hardware.
+Good next improvements are stronger operational testing and, if useful for the
+target role, a Raspberry Pi sensor adapter. The adapter should remain separate
+so the network, queue, packet, and storage layers are hardware-independent.

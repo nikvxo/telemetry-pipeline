@@ -142,6 +142,7 @@ int main() {
     TcpTelemetryServer persistent_server{0};
     std::vector<Telemetry> persistent_received;
     std::atomic<unsigned int> persistent_count{0};
+    std::atomic<bool> logging_enabled{true};
     std::promise<void> two_clients_received;
     auto two_clients_received_future = two_clients_received.get_future();
     std::exception_ptr persistent_server_failure;
@@ -153,6 +154,17 @@ int main() {
                     if (++persistent_count == 2) {
                         two_clients_received.set_value();
                     }
+                },
+                [&](const ControlRequest& request) {
+                    if (request.command == ControlCommand::set_logging) {
+                        logging_enabled.store(request.argument == 1);
+                    }
+                    return ControlResponse{
+                        0,
+                        logging_enabled.load() ? 1U : 0U,
+                        persistent_count.load(),
+                        0
+                    };
                 });
         } catch (...) {
             persistent_server_failure = std::current_exception();
@@ -169,6 +181,17 @@ int main() {
         TcpTelemetryClient client{persistent_server.port()};
         const auto packet = encodeTelemetry(second);
         client.sendPacket(packet.data(), packet.size());
+    }
+    ControlResponse status_response{};
+    {
+        TcpTelemetryClient client{persistent_server.port()};
+        status_response = client.sendCommand(ControlCommand::get_status);
+    }
+    ControlResponse logging_response{};
+    {
+        TcpTelemetryClient client{persistent_server.port()};
+        logging_response =
+            client.sendCommand(ControlCommand::set_logging, 0);
     }
 
     const bool received_both =
@@ -189,6 +212,13 @@ int main() {
                     "shutdown request is written to the pipe");
     passed &= check(persistent_received.size() == 2,
                     "server handles sequential client connections");
+    passed &= check(status_response.status == 0 &&
+                        status_response.records_stored == 2,
+                    "status command returns telemetry counters");
+    passed &= check(logging_response.status == 0 &&
+                        logging_response.result == 0 &&
+                        !logging_enabled.load(),
+                    "set-logging command changes server state");
 
     return passed ? 0 : 1;
 }
