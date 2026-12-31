@@ -18,6 +18,9 @@ public:
 
     std::uint16_t port() const noexcept;
     void serveOneClient(const std::function<void(const Telemetry&)>& on_reading);
+    void serveUntilShutdown(
+        int shutdown_fd,
+        const std::function<void(const Telemetry&)>& on_reading);
 
 private:
     int listener_fd_{-1};

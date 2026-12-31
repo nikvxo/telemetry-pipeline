@@ -4,7 +4,10 @@
 #include <array>
 #include <cerrno>
 #include <cstdint>
+#include <atomic>
 #include <exception>
+#include <fcntl.h>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <system_error>
@@ -130,6 +133,62 @@ int main() {
     }
     passed &= check(truncated_frame_rejected,
                     "server rejects a connection closed mid-frame");
+
+    int shutdown_pipe[2];
+    if (::pipe2(shutdown_pipe, O_CLOEXEC) < 0) {
+        throw std::runtime_error("could not create server shutdown pipe");
+    }
+
+    TcpTelemetryServer persistent_server{0};
+    std::vector<Telemetry> persistent_received;
+    std::atomic<unsigned int> persistent_count{0};
+    std::promise<void> two_clients_received;
+    auto two_clients_received_future = two_clients_received.get_future();
+    std::exception_ptr persistent_server_failure;
+    std::thread persistent_server_thread([&] {
+        try {
+            persistent_server.serveUntilShutdown(
+                shutdown_pipe[0], [&](const Telemetry& reading) {
+                    persistent_received.push_back(reading);
+                    if (++persistent_count == 2) {
+                        two_clients_received.set_value();
+                    }
+                });
+        } catch (...) {
+            persistent_server_failure = std::current_exception();
+        }
+    });
+
+    sendPartialFrame(persistent_server.port());
+    {
+        TcpTelemetryClient client{persistent_server.port()};
+        const auto packet = encodeTelemetry(first);
+        client.sendPacket(packet.data(), packet.size());
+    }
+    {
+        TcpTelemetryClient client{persistent_server.port()};
+        const auto packet = encodeTelemetry(second);
+        client.sendPacket(packet.data(), packet.size());
+    }
+
+    const bool received_both =
+        two_clients_received_future.wait_for(std::chrono::seconds{2}) ==
+        std::future_status::ready;
+    const char shutdown_request = 'x';
+    const ssize_t shutdown_write =
+        ::write(shutdown_pipe[1], &shutdown_request, sizeof(shutdown_request));
+    persistent_server_thread.join();
+    ::close(shutdown_pipe[0]);
+    ::close(shutdown_pipe[1]);
+
+    passed &= check(received_both,
+                    "server continues after malformed and disconnected clients");
+    passed &= check(persistent_server_failure == nullptr,
+                    "shutdown pipe stops the persistent server cleanly");
+    passed &= check(shutdown_write == 1,
+                    "shutdown request is written to the pipe");
+    passed &= check(persistent_received.size() == 2,
+                    "server handles sequential client connections");
 
     return passed ? 0 : 1;
 }

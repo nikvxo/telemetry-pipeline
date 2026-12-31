@@ -17,9 +17,10 @@ FakeSensor
 ```
 
 The sensor is simulated; this project does not yet access Raspberry Pi GPIO,
-I2C, SPI, or UART hardware. The TCP server binds only to loopback, accepts one
-client per run, and exits when that client disconnects. The packet CRC detects
-accidental corruption; it is not encryption or authentication.
+I2C, SPI, or UART hardware. The TCP server binds only to loopback and handles
+one client at a time, but accepts new clients until it receives `SIGINT` or
+`SIGTERM`. The packet CRC detects accidental corruption; it is not encryption
+or authentication.
 
 ## Requirements
 
@@ -78,9 +79,11 @@ Start the client in another terminal:
 ./build/telemetry
 ```
 
-The client produces 12 simulated readings. The server prints valid decoded
-readings and stores them as CSV. Its final summary includes the number stored,
-the number marked invalid by the simulated sensor, and elapsed run time.
+The client produces 12 simulated readings and disconnects. The server prints
+valid decoded readings and stores them as CSV, then continues waiting for
+another client. Stop the server with Ctrl+C (SIGINT) or `kill -TERM <pid>`
+(SIGTERM). It prints a final summary with stored records, invalid sensor
+readings, and elapsed run time.
 
 In VS Code, **Ctrl+Shift+B** builds the project. The `Run telemetry TCP server`,
 `Run telemetry`, and `Run tests` tasks are available through **Tasks: Run Task**.
@@ -110,13 +113,14 @@ individual `send()` and `recv()` calls are not assumed to correspond.
 
 ## Current limitations and next steps
 
-- The server handles one client at a time and does not yet support signal-based
-  graceful shutdown or service packaging.
+- The server handles one client at a time; a slow client occupies that server
+  connection until it disconnects or reaches the five-second packet timeout.
+- Service packaging, authentication, encryption, and remote binding are not
+  implemented.
 - CSV is simple append-only storage, not a database or a multi-writer format.
 - There is no command protocol, authentication, encryption, or remote binding.
 - Hardware input is simulated.
 
-Good next improvements are repeatable server operation and graceful shutdown,
-then a documented command path and stronger operational testing. Raspberry Pi
-sensor integration should be a separate adapter so the network, queue, packet,
-and storage layers remain independent of hardware.
+Good next improvements are a documented command path and stronger operational
+testing. Raspberry Pi sensor integration should be a separate adapter so the
+network, queue, packet, and storage layers remain independent of hardware.

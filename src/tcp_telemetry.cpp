@@ -5,7 +5,9 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <iostream>
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdexcept>
 #include <system_error>
 #include <sys/socket.h>
@@ -16,6 +18,11 @@
 namespace {
 
 constexpr auto socket_timeout = std::chrono::seconds{5};
+
+class ClientConnectionError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 class UniqueFd {
 public:
@@ -45,6 +52,11 @@ private:
 
 [[noreturn]] void throwSocketError(const char* operation) {
     throw std::system_error(errno, std::generic_category(), operation);
+}
+
+[[noreturn]] void throwClientSocketError(const char* operation) {
+    throw ClientConnectionError(
+        std::system_error(errno, std::generic_category(), operation).what());
 }
 
 void setSocketTimeout(int fd, int option) {
@@ -83,6 +95,64 @@ bool receivePacket(int fd,
         received += static_cast<std::size_t>(count);
     }
     return true;
+}
+
+enum class PolledReceiveResult {
+    packet,
+    peer_closed,
+    timed_out,
+    shutdown
+};
+
+PolledReceiveResult receivePacket(
+    int fd,
+    int shutdown_fd,
+    std::array<std::uint8_t, telemetry_packet_size>& packet) {
+    std::size_t received = 0;
+    while (received < packet.size()) {
+        pollfd descriptors[2]{
+            {.fd = fd, .events = POLLIN, .revents = 0},
+            {.fd = shutdown_fd, .events = POLLIN, .revents = 0}
+        };
+
+        int poll_result;
+        do {
+            poll_result = ::poll(descriptors, 2, 5000);
+        } while (poll_result < 0 && errno == EINTR);
+        if (poll_result < 0) {
+            throwClientSocketError("poll telemetry client");
+        }
+        if (poll_result == 0) {
+            return PolledReceiveResult::timed_out;
+        }
+        if ((descriptors[1].revents & (POLLIN | POLLERR | POLLHUP)) != 0) {
+            return PolledReceiveResult::shutdown;
+        }
+        if ((descriptors[0].revents & (POLLERR | POLLNVAL)) != 0) {
+            throw ClientConnectionError("telemetry client socket failed");
+        }
+        if ((descriptors[0].revents & (POLLIN | POLLHUP)) == 0) {
+            continue;
+        }
+
+        const ssize_t count =
+            ::recv(fd, packet.data() + received, packet.size() - received,
+                   MSG_DONTWAIT);
+        if (count == 0) {
+            if (received == 0) {
+                return PolledReceiveResult::peer_closed;
+            }
+            throw ClientConnectionError("client disconnected during a packet");
+        }
+        if (count < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                continue;
+            }
+            throwClientSocketError("recv telemetry packet");
+        }
+        received += static_cast<std::size_t>(count);
+    }
+    return PolledReceiveResult::packet;
 }
 
 }  // namespace
@@ -152,6 +222,76 @@ void TcpTelemetryServer::serveOneClient(
             throw std::runtime_error("received an invalid telemetry packet");
         }
         on_reading(*reading);
+    }
+}
+
+void TcpTelemetryServer::serveUntilShutdown(
+    int shutdown_fd,
+    const std::function<void(const Telemetry&)>& on_reading) {
+    while (true) {
+        pollfd descriptors[2]{
+            {.fd = listener_fd_, .events = POLLIN, .revents = 0},
+            {.fd = shutdown_fd, .events = POLLIN, .revents = 0}
+        };
+
+        int poll_result;
+        do {
+            poll_result = ::poll(descriptors, 2, -1);
+        } while (poll_result < 0 && errno == EINTR);
+        if (poll_result < 0) {
+            throwSocketError("poll server listener");
+        }
+        if ((descriptors[1].revents & (POLLIN | POLLERR | POLLHUP)) != 0) {
+            return;
+        }
+        if ((descriptors[0].revents & (POLLERR | POLLNVAL)) != 0) {
+            throw std::runtime_error("telemetry listener socket failed");
+        }
+        if ((descriptors[0].revents & POLLIN) == 0) {
+            continue;
+        }
+
+        int accepted_fd;
+        do {
+            accepted_fd =
+                ::accept4(listener_fd_, nullptr, nullptr, SOCK_CLOEXEC);
+        } while (accepted_fd < 0 && errno == EINTR);
+        if (accepted_fd < 0) {
+            throwSocketError("accept telemetry client");
+        }
+
+        UniqueFd client{accepted_fd};
+        bool client_finished = false;
+        while (!client_finished) {
+            std::array<std::uint8_t, telemetry_packet_size> packet{};
+            PolledReceiveResult receive_result;
+            try {
+                receive_result = receivePacket(client.get(), shutdown_fd, packet);
+            } catch (const ClientConnectionError& error) {
+                std::cerr << "Closing telemetry client: " << error.what() << '\n';
+                break;
+            }
+
+            if (receive_result == PolledReceiveResult::shutdown) {
+                return;
+            }
+            if (receive_result == PolledReceiveResult::peer_closed ||
+                receive_result == PolledReceiveResult::timed_out) {
+                if (receive_result == PolledReceiveResult::timed_out) {
+                    std::cerr << "Closing idle telemetry client after timeout\n";
+                }
+                client_finished = true;
+                continue;
+            }
+
+            const PacketDecodeResult result = decodeTelemetry(packet);
+            const Telemetry* reading = std::get_if<Telemetry>(&result);
+            if (reading == nullptr) {
+                std::cerr << "Closing telemetry client: invalid packet\n";
+                break;
+            }
+            on_reading(*reading);
+        }
     }
 }
 
